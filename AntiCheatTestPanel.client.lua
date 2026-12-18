@@ -1,99 +1,151 @@
--- WH for your own Roblox experience
--- Place as LocalScript in StarterPlayer > StarterPlayerScripts
+-- WH overlay for your own Roblox experience
+-- Install as a LocalScript in StarterPlayer > StarterPlayerScripts.
+-- Highlights every Humanoid model replicated in Workspace (players and NPCs),
+-- except your own character. It does not depend on Player.Team.
 
 local Players = game:GetService("Players")
 local LP = Players.LocalPlayer
-local Gui = Instance.new("ScreenGui")
-Gui.Name = "WHPanel"
-Gui.ResetOnSpawn = false
-Gui.Parent = LP:WaitForChild("PlayerGui")
+local PlayerGui = LP:WaitForChild("PlayerGui")
 
-local Frame = Instance.new("Frame")
-Frame.Size = UDim2.fromOffset(190, 74)
-Frame.Position = UDim2.new(0, 25, 0.3, 0)
-Frame.BackgroundColor3 = Color3.fromRGB(25, 28, 35)
-Frame.BorderColor3 = Color3.fromRGB(90, 100, 120)
-Frame.BorderSizePixel = 1
-Frame.Parent = Gui
+local old = PlayerGui:FindFirstChild("WHPanel")
+if old then old:Destroy() end
 
-local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, 0, 0, 28)
-Title.BackgroundTransparency = 1
-Title.Text = "WALLHACK"
-Title.TextColor3 = Color3.new(1, 1, 1)
-Title.Font = Enum.Font.GothamBold
-Title.TextSize = 13
-Title.Parent = Frame
+local gui = Instance.new("ScreenGui")
+gui.Name = "WHPanel"
+gui.ResetOnSpawn = false
+gui.Parent = PlayerGui
 
-local Button = Instance.new("TextButton")
-Button.Position = UDim2.fromOffset(10, 34)
-Button.Size = UDim2.new(1, -20, 0, 30)
-Button.BackgroundColor3 = Color3.fromRGB(45, 145, 90)
-Button.BorderSizePixel = 0
-Button.TextColor3 = Color3.new(1, 1, 1)
-Button.Font = Enum.Font.GothamBold
-Button.TextSize = 12
-Button.Parent = Frame
+local panel = Instance.new("Frame")
+panel.Size = UDim2.fromOffset(190, 76)
+panel.Position = UDim2.new(0, 24, 0.3, 0)
+panel.BackgroundColor3 = Color3.fromRGB(25, 28, 35)
+panel.BorderColor3 = Color3.fromRGB(95, 105, 125)
+panel.BorderSizePixel = 1
+panel.Parent = gui
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 28)
+title.BackgroundTransparency = 1
+title.Text = "WALLHACK"
+title.TextColor3 = Color3.new(1, 1, 1)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 13
+title.Parent = panel
+
+local button = Instance.new("TextButton")
+button.Position = UDim2.fromOffset(10, 35)
+button.Size = UDim2.new(1, -20, 0, 30)
+button.BackgroundColor3 = Color3.fromRGB(45, 145, 90)
+button.BorderSizePixel = 0
+button.TextColor3 = Color3.new(1, 1, 1)
+button.Font = Enum.Font.GothamBold
+button.TextSize = 12
+button.Parent = panel
+
+local status = Instance.new("TextLabel")
+status.Position = UDim2.new(0, 0, 1, 2)
+status.Size = UDim2.new(1, 0, 0, 18)
+status.BackgroundTransparency = 1
+status.TextColor3 = Color3.fromRGB(210, 215, 225)
+status.Font = Enum.Font.Gotham
+status.TextSize = 10
+status.Parent = panel
 
 local enabled = true
-local highlights = {}
+local tracked = {}
 
-local function remove(player)
-    if highlights[player] then
-        highlights[player]:Destroy()
-        highlights[player] = nil
+local function isCharacterModel(model)
+    if not model:IsA("Model") or model == LP.Character then
+        return false
+    end
+    local humanoid = model:FindFirstChildOfClass("Humanoid")
+        or model:FindFirstChildWhichIsA("Humanoid", true)
+    local root = model:FindFirstChild("HumanoidRootPart", true)
+        or model.PrimaryPart
+        or model:FindFirstChild("Head", true)
+    return humanoid ~= nil and root ~= nil
+end
+
+local function remove(model)
+    local h = tracked[model]
+    if h then
+        h:Destroy()
+        tracked[model] = nil
     end
 end
 
-local function update(player)
-    if player == LP then return end
-    remove(player)
-    local character = player.Character
-    if not enabled or not character then return end
+local function add(model)
+    if not enabled or not isCharacterModel(model) or tracked[model] then
+        return
+    end
 
-    -- Do not guess the game's team rules: show every other replicated player.
     local h = Instance.new("Highlight")
-    h.Name = "WH_" .. player.UserId
-    h.Adornee = character
+    h.Name = "WH_Overlay"
+    h.Adornee = model
     h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
     h.FillColor = Color3.fromRGB(255, 65, 65)
     h.OutlineColor = Color3.fromRGB(255, 255, 255)
     h.FillTransparency = 0.55
     h.OutlineTransparency = 0
-    h.Parent = character
-    highlights[player] = h
+    h.Parent = model
+    tracked[model] = h
 end
 
 local function refresh()
-    Button.Text = enabled and "WALLHACK: ON" or "WALLHACK: OFF"
-    Button.BackgroundColor3 = enabled
+    button.Text = enabled and "WALLHACK: ON" or "WALLHACK: OFF"
+    button.BackgroundColor3 = enabled
         and Color3.fromRGB(45, 145, 90)
         or Color3.fromRGB(90, 90, 95)
-    for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= LP then update(player) end
+
+    if not enabled then
+        for model in pairs(tracked) do remove(model) end
+    else
+        for _, item in ipairs(workspace:GetDescendants()) do
+            if item:IsA("Model") then add(item) end
+        end
     end
 end
 
-Button.Activated:Connect(function()
+button.Activated:Connect(function()
     enabled = not enabled
     refresh()
 end)
 
-local function hook(player)
-    if player == LP then return end
-    player.CharacterAdded:Connect(function()
-        task.wait(0.5)
-        update(player)
-    end)
-    player:GetPropertyChangedSignal("Team"):Connect(function()
-        update(player)
-    end)
-    if player.Character then update(player) end
-end
+workspace.DescendantAdded:Connect(function(item)
+    if item:IsA("Model") then
+        task.defer(add, item)
+    elseif item:IsA("Humanoid") then
+        task.defer(add, item.Parent)
+    end
+end)
 
-Players.PlayerAdded:Connect(hook)
-Players.PlayerRemoving:Connect(remove)
-for _, player in ipairs(Players:GetPlayers()) do hook(player) end
+workspace.DescendantRemoving:Connect(function(item)
+    if item:IsA("Model") then remove(item) end
+end)
+
+LP.CharacterAdded:Connect(function()
+    task.wait(0.2)
+    refresh()
+end)
+
+task.spawn(function()
+    while gui.Parent do
+        if enabled then
+            local count = 0
+            for model in pairs(tracked) do
+                if model.Parent and isCharacterModel(model) then
+                    count += 1
+                else
+                    remove(model)
+                end
+            end
+            status.Text = "Tracked models: " .. count
+        else
+            status.Text = "Overlay disabled"
+        end
+        task.wait(1)
+    end
+end)
 
 refresh()
-print("[WH] Loaded. Toggle with the button.")
+print("[WH] Loaded. Scanning Workspace Humanoid models.")
