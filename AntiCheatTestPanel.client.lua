@@ -36,6 +36,7 @@ local Settings = {
     Health = true,
     Weapons = true,
     TeamFilter = false,
+    TeamColors = true,
 
     MaxDistance = 200,
     MinDistance = 25,
@@ -193,8 +194,8 @@ local Gui = newObject("ScreenGui", {
 
 local Main = newObject("Frame", {
     Name = "Main",
-    Size = UDim2.fromOffset(310, 350),
-    Position = UDim2.new(0, 25, 0.3, 0),
+    Size = UDim2.fromOffset(310, 450),
+    Position = UDim2.new(0, 25, 0.25, 0),
     BackgroundColor3 = Color3.fromRGB(19, 22, 30),
     BorderSizePixel = 0,
 }, Gui)
@@ -353,8 +354,16 @@ makeToggle(235, "WEAPON", "Show equipped weapon when replicated", true, function
     Settings.Weapons = value
 end)
 
+makeToggle(279, "ONLY OPPONENTS", "Use Player.Team when teams are assigned", false, function(value)
+    Settings.TeamFilter = value
+end)
+
+makeToggle(323, "TEAM COLORS", "Blue = ally, red = opponent", true, function(value)
+    Settings.TeamColors = value
+end)
+
 local distanceRow = newObject("Frame", {
-    Position = UDim2.fromOffset(12, 280),
+    Position = UDim2.fromOffset(12, 370),
     Size = UDim2.new(1, -24, 0, 34),
     BackgroundColor3 = Color3.fromRGB(29, 34, 45),
     BorderSizePixel = 0,
@@ -386,7 +395,7 @@ local plus = makeSmallButton(distanceRow, "+", 242)
 local status = makeText(
     Main,
     "Loading players...",
-    UDim2.fromOffset(14, 318),
+    UDim2.fromOffset(14, 410),
     UDim2.new(1, -28, 0, 22),
     9,
     false
@@ -528,12 +537,7 @@ end
 
 local function updateVisuals(player, record, localRoot)
     if not Settings.Enabled then
-        if record.Highlight then
-            record.Highlight.Enabled = false
-        end
-        if record.Billboard then
-            record.Billboard.Enabled = false
-        end
+        destroyVisuals(record)
         return false
     end
 
