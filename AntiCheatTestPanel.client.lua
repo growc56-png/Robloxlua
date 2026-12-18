@@ -444,6 +444,7 @@ local function destroyRecord(record)
     record.WeaponLabel = nil
     record.HealthLabel = nil
     record.DistanceLabel = nil
+    record.HealthTrack = nil
     record.HealthFill = nil
 end
 
@@ -520,6 +521,7 @@ local function createBillboard(player, character, root, record)
     })
     addCorner(healthTrack, 4)
 
+    record.HealthTrack = healthTrack
     record.HealthFill = create("Frame", healthTrack, {
         Size = UDim2.fromScale(1, 1),
         BackgroundColor3 = Color3.fromRGB(60, 210, 105),
@@ -636,7 +638,7 @@ local function updateRecord(player, record, localRoot)
         math.floor(maxHealth + 0.5)
     )
 
-    record.HealthFill.Parent.Parent.Visible = Config.Health
+    record.HealthTrack.Visible = Config.Health
     record.HealthFill.Size = UDim2.new(healthRatio, 0, 1, 0)
 
     if healthRatio > 0.6 then
