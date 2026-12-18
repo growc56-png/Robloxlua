@@ -51,9 +51,7 @@ local function update(player)
     local character = player.Character
     if not enabled or not character then return end
 
-    -- If teams are assigned, skip teammates. If not, show other players.
-    if LP.Team and player.Team and LP.Team == player.Team then return end
-
+    -- Do not guess the game's team rules: show every other replicated player.
     local h = Instance.new("Highlight")
     h.Name = "WH_" .. player.UserId
     h.Adornee = character
