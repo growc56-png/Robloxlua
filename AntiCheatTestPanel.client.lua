@@ -1048,7 +1048,7 @@ flyPlus.Activated:Connect(function()
     updateFlySpeedLabel()
 end)
 
-local setFlyToggle = makeToggle(MovementPage, 80, "Fly", "WASD, Space up, Left Ctrl down", false, setFly)
+local setFlyToggle = local setFlyToggle = makeToggle(MovementPage, 80, "Fly", "WASD, Space up, Left Ctrl down", false, setFly)
 
 local function makeSettingsInfo(parent, y, text)
     local label = Instance.new("TextLabel")
