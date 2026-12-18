@@ -774,6 +774,5 @@ UserInputService.InputBegan:Connect(function(input, processed)
     end
 end)
 
-showPage = nil -- no tabs in this compact version
 
 print("[FPS Debug ESP] Loaded. Use the ESP MASTER switch. RightControl hides/shows the panel.")
