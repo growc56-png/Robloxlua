@@ -864,30 +864,42 @@ end
 
 RunService.RenderStepped:Connect(function()
     updateFovCircle()
-
-    if not aimEnabled or not aimHeld or Panel.Visible then
-        aimStatus.Text = aimEnabled
-            and "Hold Right Mouse Button to activate."
-            or "Aim Assist is disabled."
-        return
-    end
-
-    local camera = workspace.CurrentCamera
-    if not camera then
-        return
-    end
-
-    local targetPart = getBestAimTarget()
-    if not targetPart then
-        aimStatus.Text = "No enemy in FOV / line of sight."
-        return
-    end
-
-    local desired = CFrame.lookAt(camera.CFrame.Position, targetPart.Position)
-    local strength = math.clamp(AIM_STRENGTH, 0.01, 0.25)
-    camera.CFrame = camera.CFrame:Lerp(desired, strength)
-    aimStatus.Text = "Target: " .. targetPart.Parent.Name
 end)
+
+-- Run after Roblox's default camera update so the correction is not overwritten.
+pcall(function()
+    RunService:UnbindFromRenderStep("FPS_QA_AimAssist")
+end)
+
+RunService:BindToRenderStep(
+    "FPS_QA_AimAssist",
+    Enum.RenderPriority.Camera.Value + 1,
+    function(deltaTime)
+        if not aimEnabled or not aimHeld or Panel.Visible then
+            aimStatus.Text = aimEnabled
+                and "Hold Right Mouse Button to activate."
+                or "Aim Assist is disabled."
+            return
+        end
+
+        local camera = workspace.CurrentCamera
+        if not camera then
+            return
+        end
+
+        local targetPart = getBestAimTarget()
+        if not targetPart then
+            aimStatus.Text = "No enemy in FOV / line of sight."
+            return
+        end
+
+        local desired = CFrame.lookAt(camera.CFrame.Position, targetPart.Position)
+        local strength = math.clamp(AIM_STRENGTH, 0.01, 0.25)
+        local alpha = 1 - math.pow(1 - strength, math.clamp(deltaTime * 60, 0, 3))
+        camera.CFrame = camera.CFrame:Lerp(desired, alpha)
+        aimStatus.Text = "Target: " .. targetPart.Parent.Name
+    end
+)
 
 UIS.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton2 then
