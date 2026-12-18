@@ -41,6 +41,7 @@ local teamColorsEnabled = true
 
 local aimEnabled = false
 local aimHeld = false
+local teamCheckEnabled = true
 local flyEnabled = false
 
 local playerRecords = {}
@@ -791,11 +792,11 @@ local function isEnemy(target)
         return false
     end
 
-    if LocalPlayer.Team and target.Team then
+    if teamCheckEnabled and LocalPlayer.Team and target.Team then
         return LocalPlayer.Team ~= target.Team
     end
 
-    -- If the experience does not use Teams, every other player is a test target.
+    -- When team check is off, or Teams are not assigned, allow all other players.
     return true
 end
 
@@ -1001,7 +1002,8 @@ makeToggle(AimPage, 80, "Aim Assist", "Hold Right Mouse Button to activate", fal
     FovCircle.Visible = value
 end)
 
-local strengthLabel = makeAdjuster(AimPage, 145, "Aim strength", string.format("%.2f", AIM_STRENGTH),
+local strengthLabel
+strengthLabel = makeAdjuster(AimPage, 145, "Aim strength", string.format("%.2f", AIM_STRENGTH),
     function()
         AIM_STRENGTH = math.max(0.01, AIM_STRENGTH - 0.01)
         strengthLabel(string.format("%.2f", AIM_STRENGTH))
@@ -1012,7 +1014,8 @@ local strengthLabel = makeAdjuster(AimPage, 145, "Aim strength", string.format("
     end
 )
 
-local fovLabel = makeAdjuster(AimPage, 212, "Aim FOV", tostring(AIM_FOV) .. " px",
+local fovLabel
+fovLabel = makeAdjuster(AimPage, 212, "Aim FOV", tostring(AIM_FOV) .. " px",
     function()
         AIM_FOV = math.max(MIN_AIM_FOV, AIM_FOV - 10)
         fovLabel(tostring(AIM_FOV) .. " px")
