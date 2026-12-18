@@ -1,20 +1,22 @@
 --[[
-    FPS DEBUG ESP for your own Roblox experience.
-    Install this as a LocalScript in StarterPlayer > StarterPlayerScripts.
+    SIMPLE FPS DEBUG ESP
+    For your own Roblox experience.
+
+    Install as a LocalScript in:
+    StarterPlayer > StarterPlayerScripts
+
+    RightControl: hide/show panel.
 
     Features:
-      - Chams / Highlight through walls
-      - Player name
-      - Health text and health bar
-      - Equipped weapon name
-      - Distance in studs
-      - Team / enemy filter
-      - Maximum render distance
-      - Draggable GUI, RightControl to hide/show
+      - Chams through walls
+      - Player names
+      - Health and health bar
+      - Equipped Tool / weapon attribute
+      - Distance limit
+      - Optional team filter
 
-    Important:
-      This reads Player.Character, Humanoid, Tools and replicated attributes.
-      Your game must replicate those objects/data to the client.
+    This uses Players:GetPlayers() and Player.Character.
+    Character models and weapon data must be replicated to the client.
 ]]
 
 local Players = game:GetService("Players")
@@ -24,39 +26,35 @@ local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 --==================================================
--- CONFIG
+-- SETTINGS
 --==================================================
 
-local CONFIG = {
-    MaxDistance = 125,
-    MinDistance = 25,
-    MaxAllowedDistance = 500,
-    DistanceStep = 25,
-
-    ChamsFillTransparency = 0.72,
-    ChamsOutlineTransparency = 0,
-
-    EnemyColor = Color3.fromRGB(255, 75, 75),
-    AllyColor = Color3.fromRGB(75, 160, 255),
-    UnknownTeamColor = Color3.fromRGB(255, 190, 75),
-
-    UpdateInterval = 0.15,
-}
-
-local State = {
-    ESP = false,
+local Settings = {
+    Enabled = false,
     Chams = true,
     Names = true,
     Health = true,
     Weapons = true,
-    Distance = true,
-    OnlyEnemies = true,
-    TeamColors = true,
+    TeamFilter = false,
+
+    MaxDistance = 200,
+    MinDistance = 25,
+    MaxAllowedDistance = 600,
+    DistanceStep = 25,
+
+    EnemyColor = Color3.fromRGB(255, 70, 70),
+    AllyColor = Color3.fromRGB(75, 160, 255),
+    UnknownColor = Color3.fromRGB(255, 190, 75),
+
+    FillTransparency = 0.72,
+    OutlineTransparency = 0,
+    UpdateRate = 0.12,
 }
 
 local Records = {}
+local Running = true
 
-local WEAPON_ATTRIBUTE_NAMES = {
+local WEAPON_KEYS = {
     "EquippedWeapon",
     "CurrentWeapon",
     "WeaponName",
@@ -64,36 +62,28 @@ local WEAPON_ATTRIBUTE_NAMES = {
 }
 
 --==================================================
--- SMALL HELPERS
+-- UTILITIES
 --==================================================
 
-local function create(className, properties, parent)
-    local object = Instance.new(className)
+local function newObject(className, properties, parent)
+    local obj = Instance.new(className)
 
-    for property, value in pairs(properties) do
-        object[property] = value
+    for key, value in pairs(properties) do
+        obj[key] = value
     end
 
-    object.Parent = parent
-    return object
+    obj.Parent = parent
+    return obj
 end
 
-local function addCorner(object, radius)
-    return create("UICorner", {
+local function round(parent, radius)
+    newObject("UICorner", {
         CornerRadius = UDim.new(0, radius),
-    }, object)
+    }, parent)
 end
 
-local function addStroke(object, color, thickness, transparency)
-    return create("UIStroke", {
-        Color = color,
-        Thickness = thickness or 1,
-        Transparency = transparency or 0,
-    }, object)
-end
-
-local function makeLabel(parent, text, position, size, fontSize, bold)
-    return create("TextLabel", {
+local function makeText(parent, text, position, size, fontSize, bold)
+    return newObject("TextLabel", {
         BackgroundTransparency = 1,
         Position = position,
         Size = size,
@@ -106,15 +96,87 @@ local function makeLabel(parent, text, position, size, fontSize, bold)
     }, parent)
 end
 
-local function disconnectAll(connections)
-    for _, connection in ipairs(connections) do
+local function disconnectAll(list)
+    for _, connection in ipairs(list) do
         connection:Disconnect()
     end
-    table.clear(connections)
+    table.clear(list)
+end
+
+local function getRoot(character)
+    if not character then
+        return nil
+    end
+
+    return character:FindFirstChild("HumanoidRootPart")
+        or character.PrimaryPart
+        or character:FindFirstChild("UpperTorso")
+        or character:FindFirstChild("Torso")
+end
+
+local function getTeam(player)
+    if player.Team then
+        return player.Team.Name
+    end
+
+    for _, key in ipairs({"TeamName", "Faction", "Side"}) do
+        local value = player:GetAttribute(key)
+        if value ~= nil and tostring(value) ~= "" then
+            return tostring(value)
+        end
+    end
+
+    return nil
+end
+
+local function getTeamColor(player)
+    local myTeam = getTeam(LocalPlayer)
+    local theirTeam = getTeam(player)
+
+    if myTeam and theirTeam then
+        if string.lower(myTeam) == string.lower(theirTeam) then
+            return "ALLY", Settings.AllyColor, true
+        end
+        return "ENEMY", Settings.EnemyColor, false
+    end
+
+    return "PLAYER", Settings.UnknownColor, false
+end
+
+local function getWeapon(player, character)
+    -- Standard Roblox setup: equipped weapon is a Tool inside Character.
+    if character then
+        local tool = character:FindFirstChildWhichIsA("Tool")
+        if tool then
+            return tool.Name
+        end
+    end
+
+    -- Common custom weapon attributes / value objects.
+    for _, container in ipairs({character, player}) do
+        if container then
+            for _, key in ipairs(WEAPON_KEYS) do
+                local attribute = container:GetAttribute(key)
+                if attribute ~= nil and tostring(attribute) ~= "" then
+                    return tostring(attribute)
+                end
+
+                local value = container:FindFirstChild(key)
+                if value and value:IsA("StringValue") and value.Value ~= "" then
+                    return value.Value
+                end
+                if value and value:IsA("ObjectValue") and value.Value then
+                    return value.Value.Name
+                end
+            end
+        end
+    end
+
+    return "Not replicated"
 end
 
 --==================================================
--- GUI ROOT
+-- GUI
 --==================================================
 
 local oldGui = PlayerGui:FindFirstChild("FPSDebugESP")
@@ -122,67 +184,72 @@ if oldGui then
     oldGui:Destroy()
 end
 
-local Gui = create("ScreenGui", {
+local Gui = newObject("ScreenGui", {
     Name = "FPSDebugESP",
     ResetOnSpawn = false,
     IgnoreGuiInset = true,
     DisplayOrder = 100,
 }, PlayerGui)
 
-local Main = create("Frame", {
+local Main = newObject("Frame", {
     Name = "Main",
-    Size = UDim2.fromOffset(630, 430),
-    Position = UDim2.new(0.5, -315, 0.5, -215),
-    BackgroundColor3 = Color3.fromRGB(17, 20, 28),
+    Size = UDim2.fromOffset(310, 350),
+    Position = UDim2.new(0, 25, 0.3, 0),
+    BackgroundColor3 = Color3.fromRGB(19, 22, 30),
     BorderSizePixel = 0,
 }, Gui)
-addCorner(Main, 11)
-addStroke(Main, Color3.fromRGB(59, 68, 84), 1, 0)
+round(Main, 10)
 
-local TopBar = create("Frame", {
-    Name = "TopBar",
+newObject("UIStroke", {
+    Color = Color3.fromRGB(64, 74, 91),
+    Thickness = 1,
+}, Main)
+
+local Header = newObject("Frame", {
     Size = UDim2.new(1, 0, 0, 48),
-    BackgroundColor3 = Color3.fromRGB(25, 30, 40),
+    BackgroundColor3 = Color3.fromRGB(28, 33, 44),
     BorderSizePixel = 0,
 }, Main)
-addCorner(TopBar, 11)
+round(Header, 10)
 
-makeLabel(
-    TopBar,
-    "FPS  /  DEBUG OVERLAY",
-    UDim2.fromOffset(17, 0),
-    UDim2.new(1, -140, 1, 0),
-    14,
+makeText(
+    Header,
+    "FPS DEBUG  /  PLAYER ESP",
+    UDim2.fromOffset(14, 0),
+    UDim2.new(1, -28, 1, 0),
+    13,
     true
 )
 
-local KeyBadge = create("TextLabel", {
-    Position = UDim2.new(1, -105, 0.5, -11),
-    Size = UDim2.fromOffset(88, 22),
-    BackgroundColor3 = Color3.fromRGB(46, 54, 69),
-    Text = "RIGHT CTRL",
-    TextColor3 = Color3.fromRGB(200, 210, 226),
-    TextSize = 9,
-    Font = Enum.Font.GothamBold,
-}, TopBar)
-addCorner(KeyBadge, 5)
-
--- Draggable title bar.
+-- Drag panel by its header.
 do
     local dragging = false
+    local dragInput
     local dragStart
     local startPosition
 
-    TopBar.InputBegan:Connect(function(input)
+    Header.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 then
             dragging = true
             dragStart = input.Position
             startPosition = Main.Position
+
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+
+    Header.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement then
+            dragInput = input
         end
     end)
 
     UserInputService.InputChanged:Connect(function(input)
-        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+        if dragging and input == dragInput then
             local delta = input.Position - dragStart
             Main.Position = UDim2.new(
                 startPosition.X.Scale,
@@ -192,161 +259,54 @@ do
             )
         end
     end)
-
-    UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = false
-        end
-    end)
 end
 
---==================================================
--- SIDEBAR AND PAGES
---==================================================
-
-local Sidebar = create("Frame", {
-    Name = "Sidebar",
-    Position = UDim2.fromOffset(0, 48),
-    Size = UDim2.new(0, 145, 1, -48),
-    BackgroundColor3 = Color3.fromRGB(21, 25, 34),
-    BorderSizePixel = 0,
-}, Main)
-
-makeLabel(
-    Sidebar,
-    "SECTIONS",
-    UDim2.fromOffset(14, 14),
-    UDim2.new(1, -25, 0, 20),
-    9,
-    true
-).TextColor3 = Color3.fromRGB(111, 124, 145)
-
-local Content = create("Frame", {
-    Name = "Content",
-    Position = UDim2.fromOffset(145, 48),
-    Size = UDim2.new(1, -145, 1, -48),
-    BackgroundTransparency = 1,
-}, Main)
-
-local Pages = {}
-local NavButtons = {}
-
-local function makePage(name)
-    local page = create("Frame", {
-        Name = name .. "Page",
-        Size = UDim2.fromScale(1, 1),
-        BackgroundTransparency = 1,
-        Visible = false,
-    }, Content)
-
-    Pages[name] = page
-    return page
-end
-
-local function makeNavButton(name, text, y)
-    local button = create("TextButton", {
-        Name = name .. "Button",
-        Position = UDim2.fromOffset(9, y),
-        Size = UDim2.new(1, -18, 0, 39),
-        BackgroundColor3 = Color3.fromRGB(21, 25, 34),
+local function makeToggle(y, title, description, initial, callback)
+    local row = newObject("Frame", {
+        Position = UDim2.fromOffset(12, y),
+        Size = UDim2.new(1, -24, 0, 39),
+        BackgroundColor3 = Color3.fromRGB(29, 34, 45),
         BorderSizePixel = 0,
-        Text = text,
-        TextColor3 = Color3.fromRGB(160, 170, 188),
-        TextSize = 12,
-        Font = Enum.Font.GothamSemibold,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        AutoButtonColor = false,
-    }, Sidebar)
-    addCorner(button, 6)
+    }, Main)
+    round(row, 6)
 
-    create("UIPadding", {
-        PaddingLeft = UDim.new(0, 11),
-    }, button)
-
-    NavButtons[name] = button
-    return button
-end
-
-makeNavButton("Render", "◈   RENDER", 47)
-makeNavButton("Settings", "⚙   SETTINGS", 92)
-
-local RenderPage = makePage("Render")
-local SettingsPage = makePage("Settings")
-
-local function makePageHeader(parent, title, description)
-    makeLabel(
-        parent,
+    makeText(
+        row,
         title,
-        UDim2.fromOffset(20, 14),
-        UDim2.new(1, -40, 0, 26),
-        19,
-        true
-    )
-
-    local desc = makeLabel(
-        parent,
-        description,
-        UDim2.fromOffset(20, 41),
-        UDim2.new(1, -40, 0, 19),
+        UDim2.fromOffset(10, 2),
+        UDim2.new(1, -85, 0, 18),
         10,
-        false
-    )
-    desc.TextColor3 = Color3.fromRGB(132, 144, 164)
-end
-
-makePageHeader(RenderPage, "Player ESP", "Chams, health, weapons and player information")
-makePageHeader(SettingsPage, "Settings", "Target filtering and overlay range")
-
---==================================================
--- UI CONTROLS
---==================================================
-
-local function makeToggle(parent, y, title, description, initialValue, callback)
-    local row = create("Frame", {
-        Position = UDim2.fromOffset(20, y),
-        Size = UDim2.new(1, -40, 0, 44),
-        BackgroundColor3 = Color3.fromRGB(27, 32, 43),
-        BorderSizePixel = 0,
-    }, parent)
-    addCorner(row, 7)
-
-    makeLabel(
-        row,
-        title,
-        UDim2.fromOffset(11, 3),
-        UDim2.new(1, -100, 0, 19),
-        11,
         true
     )
 
-    local desc = makeLabel(
+    local sub = makeText(
         row,
         description,
-        UDim2.fromOffset(11, 22),
-        UDim2.new(1, -100, 0, 17),
-        9,
+        UDim2.fromOffset(10, 19),
+        UDim2.new(1, -85, 0, 15),
+        8,
         false
     )
-    desc.TextColor3 = Color3.fromRGB(130, 142, 161)
+    sub.TextColor3 = Color3.fromRGB(137, 148, 166)
 
-    local button = create("TextButton", {
-        Position = UDim2.new(1, -68, 0.5, -13),
-        Size = UDim2.fromOffset(57, 26),
-        BackgroundColor3 = Color3.fromRGB(57, 65, 81),
+    local button = newObject("TextButton", {
+        Position = UDim2.new(1, -65, 0.5, -12),
+        Size = UDim2.fromOffset(55, 24),
+        BackgroundColor3 = Color3.fromRGB(58, 67, 83),
         BorderSizePixel = 0,
-        TextSize = 10,
-        Font = Enum.Font.GothamBold,
         TextColor3 = Color3.fromRGB(245, 248, 252),
+        TextSize = 9,
+        Font = Enum.Font.GothamBold,
     }, row)
-    addCorner(button, 6)
+    round(button, 5)
 
-    local value = initialValue
+    local value = initial
 
     local function refresh()
         button.Text = value and "ON" or "OFF"
         button.BackgroundColor3 = value
-            and Color3.fromRGB(43, 132, 91)
-            or Color3.fromRGB(57, 65, 81)
+            and Color3.fromRGB(42, 132, 91)
+            or Color3.fromRGB(58, 67, 83)
     end
 
     button.Activated:Connect(function()
@@ -356,256 +316,105 @@ local function makeToggle(parent, y, title, description, initialValue, callback)
     end)
 
     refresh()
-
-    return function(newValue)
-        value = newValue
-        refresh()
-        callback(value)
-    end
 end
 
-local statusLabel = create("TextLabel", {
-    Position = UDim2.fromOffset(20, 335),
-    Size = UDim2.new(1, -40, 0, 29),
-    BackgroundColor3 = Color3.fromRGB(27, 32, 43),
-    BorderSizePixel = 0,
-    Text = "Players: 0  |  In range: 0",
-    TextColor3 = Color3.fromRGB(160, 174, 195),
-    TextSize = 10,
-    Font = Enum.Font.Gotham,
-    TextXAlignment = Enum.TextXAlignment.Left,
-}, RenderPage)
-addCorner(statusLabel, 6)
-
-create("UIPadding", {
-    PaddingLeft = UDim.new(0, 10),
-}, statusLabel)
-
--- Render toggles.
-makeToggle(RenderPage, 70, "ESP ENABLED", "Master switch for all player overlays", false, function(value)
-    State.ESP = value
-end)
-
-makeToggle(RenderPage, 120, "CHAMS", "Highlight player models through geometry", true, function(value)
-    State.Chams = value
-end)
-
-makeToggle(RenderPage, 170, "NAMES + DISTANCE", "Show player name and distance in studs", true, function(value)
-    State.Names = value
-    State.Distance = value
-end)
-
-makeToggle(RenderPage, 220, "HEALTH", "Show current HP and health bar", true, function(value)
-    State.Health = value
-end)
-
-makeToggle(RenderPage, 270, "WEAPON", "Show currently equipped weapon", true, function(value)
-    State.Weapons = value
-end)
-
--- Settings page.
-makeToggle(SettingsPage, 78, "ONLY OPPONENTS", "Hide players on your own team", true, function(value)
-    State.OnlyEnemies = value
-end)
-
-makeToggle(SettingsPage, 130, "TEAM COLORS", "Red = opponent, blue = teammate", true, function(value)
-    State.TeamColors = value
-end)
-
-local distanceRow = create("Frame", {
-    Position = UDim2.fromOffset(20, 202),
-    Size = UDim2.new(1, -40, 0, 63),
-    BackgroundColor3 = Color3.fromRGB(27, 32, 43),
-    BorderSizePixel = 0,
-}, SettingsPage)
-addCorner(distanceRow, 7)
-
-makeLabel(
-    distanceRow,
-    "MAX DISTANCE",
-    UDim2.fromOffset(11, 5),
-    UDim2.new(1, -150, 0, 19),
-    11,
-    true
-)
-
-local distanceValue = makeLabel(
-    distanceRow,
-    tostring(CONFIG.MaxDistance) .. " studs",
-    UDim2.fromOffset(11, 27),
-    UDim2.new(1, -150, 0, 22),
-    12,
-    true
-)
-distanceValue.TextColor3 = Color3.fromRGB(148, 205, 255)
-
-local function makeDistanceButton(text, x)
-    local button = create("TextButton", {
-        Position = UDim2.new(1, x, 0.5, -14),
-        Size = UDim2.fromOffset(32, 28),
-        BackgroundColor3 = Color3.fromRGB(49, 59, 76),
+local function makeSmallButton(parent, text, x)
+    local button = newObject("TextButton", {
+        Position = UDim2.fromOffset(x, 0),
+        Size = UDim2.fromOffset(30, 27),
+        BackgroundColor3 = Color3.fromRGB(51, 61, 78),
         BorderSizePixel = 0,
         Text = text,
         TextColor3 = Color3.fromRGB(245, 248, 252),
         TextSize = 16,
         Font = Enum.Font.GothamBold,
-    }, distanceRow)
-    addCorner(button, 6)
+    }, parent)
+    round(button, 5)
     return button
 end
 
-local distanceMinus = makeDistanceButton("-", -78)
-local distancePlus = makeDistanceButton("+", -40)
+makeToggle(59, "ESP MASTER", "Show / hide player overlays", false, function(value)
+    Settings.Enabled = value
+end)
 
-local settingsNote = makeLabel(
-    SettingsPage,
-    "If team data is missing, the script keeps the player visible instead of hiding them. Assign Player.Team or a TeamName attribute for reliable enemy filtering.",
-    UDim2.fromOffset(20, 283),
-    UDim2.new(1, -40, 0, 57),
+makeToggle(103, "CHAMS", "Highlight player models through walls", true, function(value)
+    Settings.Chams = value
+end)
+
+makeToggle(147, "NAMES", "Show player display names", true, function(value)
+    Settings.Names = value
+end)
+
+makeToggle(191, "HEALTH", "Show current HP and health bar", true, function(value)
+    Settings.Health = value
+end)
+
+makeToggle(235, "WEAPON", "Show equipped weapon when replicated", true, function(value)
+    Settings.Weapons = value
+end)
+
+local distanceRow = newObject("Frame", {
+    Position = UDim2.fromOffset(12, 280),
+    Size = UDim2.new(1, -24, 0, 34),
+    BackgroundColor3 = Color3.fromRGB(29, 34, 45),
+    BorderSizePixel = 0,
+}, Main)
+round(distanceRow, 6)
+
+makeText(
+    distanceRow,
+    "Range",
+    UDim2.fromOffset(10, 0),
+    UDim2.fromOffset(46, 34),
     10,
+    true
+)
+
+local distanceText = makeText(
+    distanceRow,
+    tostring(Settings.MaxDistance) .. " st",
+    UDim2.fromOffset(60, 0),
+    UDim2.fromOffset(78, 34),
+    10,
+    true
+)
+distanceText.TextColor3 = Color3.fromRGB(152, 207, 255)
+
+local minus = makeSmallButton(distanceRow, "-", 205)
+local plus = makeSmallButton(distanceRow, "+", 242)
+
+local status = makeText(
+    Main,
+    "Loading players...",
+    UDim2.fromOffset(14, 318),
+    UDim2.new(1, -28, 0, 22),
+    9,
     false
 )
-settingsNote.TextColor3 = Color3.fromRGB(132, 144, 164)
-settingsNote.TextYAlignment = Enum.TextYAlignment.Top
-settingsNote.TextWrapped = true
+status.TextColor3 = Color3.fromRGB(153, 167, 188)
 
-local function updateDistanceValue()
-    distanceValue.Text = tostring(CONFIG.MaxDistance) .. " studs"
+local function updateDistanceText()
+    distanceText.Text = tostring(Settings.MaxDistance) .. " st"
 end
 
-distanceMinus.Activated:Connect(function()
-    CONFIG.MaxDistance = math.max(
-        CONFIG.MinDistance,
-        CONFIG.MaxDistance - CONFIG.DistanceStep
+minus.Activated:Connect(function()
+    Settings.MaxDistance = math.max(
+        Settings.MinDistance,
+        Settings.MaxDistance - Settings.DistanceStep
     )
-    updateDistanceValue()
+    updateDistanceText()
 end)
 
-distancePlus.Activated:Connect(function()
-    CONFIG.MaxDistance = math.min(
-        CONFIG.MaxAllowedDistance,
-        CONFIG.MaxDistance + CONFIG.DistanceStep
+plus.Activated:Connect(function()
+    Settings.MaxDistance = math.min(
+        Settings.MaxAllowedDistance,
+        Settings.MaxDistance + Settings.DistanceStep
     )
-    updateDistanceValue()
-end)
-
-local function showPage(name)
-    for pageName, page in pairs(Pages) do
-        page.Visible = pageName == name
-    end
-
-    for buttonName, button in pairs(NavButtons) do
-        local selected = buttonName == name
-        button.BackgroundColor3 = selected
-            and Color3.fromRGB(47, 60, 79)
-            or Color3.fromRGB(21, 25, 34)
-        button.TextColor3 = selected
-            and Color3.fromRGB(245, 248, 255)
-            or Color3.fromRGB(160, 170, 188)
-    end
-end
-
-NavButtons.Render.Activated:Connect(function()
-    showPage("Render")
-end)
-
-NavButtons.Settings.Activated:Connect(function()
-    showPage("Settings")
+    updateDistanceText()
 end)
 
 --==================================================
--- TEAM / WEAPON HELPERS
---==================================================
-
-local function getTeamToken(player)
-    if player.Team then
-        return string.lower(player.Team.Name)
-    end
-
-    local attributeKeys = {"TeamName", "Team", "Faction", "Side"}
-
-    for _, key in ipairs(attributeKeys) do
-        local value = player:GetAttribute(key)
-        if value ~= nil and tostring(value) ~= "" then
-            return string.lower(tostring(value))
-        end
-    end
-
-    for _, key in ipairs(attributeKeys) do
-        local child = player:FindFirstChild(key)
-        if child and (child:IsA("StringValue") or child:IsA("IntValue")) then
-            return string.lower(tostring(child.Value))
-        end
-    end
-
-    return nil
-end
-
-local function getRelation(target)
-    local myTeam = getTeamToken(LocalPlayer)
-    local targetTeam = getTeamToken(target)
-
-    if not myTeam or not targetTeam then
-        return "UNKNOWN", CONFIG.UnknownTeamColor, false
-    end
-
-    if myTeam == targetTeam then
-        return "ALLY", CONFIG.AllyColor, true
-    end
-
-    return "ENEMY", CONFIG.EnemyColor, false
-end
-
-local function getWeaponFromContainer(container)
-    if not container then
-        return nil
-    end
-
-    for _, key in ipairs(WEAPON_ATTRIBUTE_NAMES) do
-        local attribute = container:GetAttribute(key)
-        if attribute ~= nil and tostring(attribute) ~= "" then
-            return tostring(attribute)
-        end
-
-        local valueObject = container:FindFirstChild(key)
-        if valueObject then
-            if valueObject:IsA("StringValue") and valueObject.Value ~= "" then
-                return valueObject.Value
-            end
-
-            if valueObject:IsA("ObjectValue") and valueObject.Value then
-                return valueObject.Value.Name
-            end
-        end
-    end
-
-    return nil
-end
-
-local function getEquippedWeapon(target, character)
-    if character then
-        local tool = character:FindFirstChildWhichIsA("Tool")
-        if tool then
-            return tool.Name
-        end
-
-        local customWeapon = getWeaponFromContainer(character)
-        if customWeapon then
-            return customWeapon
-        end
-
-        for _, child in ipairs(character:GetChildren()) do
-            if child:GetAttribute("IsWeapon") == true then
-                return child.Name
-            end
-        end
-    end
-
-    return getWeaponFromContainer(target) or "Unknown"
-end
-
---==================================================
--- CHARACTER VISUALS
+-- PLAYER VISUALS
 --==================================================
 
 local function destroyVisuals(record)
@@ -629,15 +438,34 @@ local function destroyVisuals(record)
     record.HealthFill = nil
 end
 
-local function makeBillboard(target, character, record)
-    local head = character:FindFirstChild("Head")
-    local adornee = head or record.Root
+local function createVisuals(player, character, record)
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local root = getRoot(character)
 
-    local billboard = create("BillboardGui", {
-        Name = "FPSDebugInfo_" .. tostring(target.UserId),
-        Adornee = adornee,
-        Size = UDim2.fromOffset(205, 91),
-        StudsOffset = Vector3.new(0, 2.9, 0),
+    if not humanoid or not root then
+        return false, "Character has no Humanoid / root part"
+    end
+
+    record.Character = character
+    record.Humanoid = humanoid
+    record.Root = root
+
+    record.Highlight = newObject("Highlight", {
+        Name = "FPSDebug_Chams_" .. tostring(player.UserId),
+        Adornee = character,
+        DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
+        FillColor = Settings.EnemyColor,
+        OutlineColor = Color3.new(1, 1, 1),
+        FillTransparency = Settings.FillTransparency,
+        OutlineTransparency = Settings.OutlineTransparency,
+        Enabled = false,
+    }, workspace)
+
+    local billboard = newObject("BillboardGui", {
+        Name = "FPSDebug_Info_" .. tostring(player.UserId),
+        Adornee = character:FindFirstChild("Head") or root,
+        Size = UDim2.fromOffset(205, 88),
+        StudsOffset = Vector3.new(0, 2.8, 0),
         AlwaysOnTop = true,
         LightInfluence = 0,
         MaxDistance = 0,
@@ -646,17 +474,21 @@ local function makeBillboard(target, character, record)
 
     record.Billboard = billboard
 
-    local background = create("Frame", {
+    local background = newObject("Frame", {
         Size = UDim2.fromScale(1, 1),
         BackgroundColor3 = Color3.fromRGB(15, 18, 25),
         BackgroundTransparency = 0.12,
         BorderSizePixel = 0,
     }, billboard)
-    addCorner(background, 7)
-    addStroke(background, Color3.fromRGB(74, 84, 101), 1, 0.2)
+    round(background, 6)
+    newObject("UIStroke", {
+        Color = Color3.fromRGB(74, 84, 101),
+        Thickness = 1,
+        Transparency = 0.25,
+    }, background)
 
-    local function addInfoLabel(name, y, height, size, bold)
-        local label = create("TextLabel", {
+    local function infoLabel(name, y, height, size, bold)
+        return newObject("TextLabel", {
             Name = name,
             Position = UDim2.fromOffset(8, y),
             Size = UDim2.new(1, -16, 0, height),
@@ -667,72 +499,45 @@ local function makeBillboard(target, character, record)
             TextXAlignment = Enum.TextXAlignment.Left,
             TextTruncate = Enum.TextTruncate.AtEnd,
         }, background)
-        return label
     end
 
-    record.NameLabel = addInfoLabel("Name", 4, 18, 12, true)
-    record.WeaponLabel = addInfoLabel("Weapon", 25, 16, 10, false)
-    record.HealthLabel = addInfoLabel("Health", 44, 15, 10, false)
-    record.DistanceLabel = addInfoLabel("Distance", 61, 14, 9, false)
+    record.NameLabel = infoLabel("Name", 3, 17, 11, true)
+    record.WeaponLabel = infoLabel("Weapon", 22, 15, 9, false)
+    record.HealthLabel = infoLabel("Health", 39, 14, 9, false)
+    record.DistanceLabel = infoLabel("Distance", 55, 13, 9, false)
 
-    local healthTrack = create("Frame", {
+    local track = newObject("Frame", {
         Name = "HealthTrack",
-        Position = UDim2.fromOffset(8, 78),
+        Position = UDim2.fromOffset(8, 73),
         Size = UDim2.new(1, -16, 0, 7),
-        BackgroundColor3 = Color3.fromRGB(58, 65, 77),
+        BackgroundColor3 = Color3.fromRGB(59, 66, 78),
         BorderSizePixel = 0,
     }, background)
-    addCorner(healthTrack, 4)
+    round(track, 4)
 
-    record.HealthFill = create("Frame", {
+    record.HealthFill = newObject("Frame", {
         Name = "HealthFill",
         Size = UDim2.fromScale(1, 1),
-        BackgroundColor3 = Color3.fromRGB(68, 210, 105),
+        BackgroundColor3 = Color3.fromRGB(65, 210, 105),
         BorderSizePixel = 0,
-    }, healthTrack)
-    addCorner(record.HealthFill, 4)
-end
-
-local function createVisuals(target, character, record)
-    local humanoid = character:FindFirstChildOfClass("Humanoid")
-    local root = character:FindFirstChild("HumanoidRootPart")
-        or character.PrimaryPart
-        or character:FindFirstChild("UpperTorso")
-        or character:FindFirstChild("Torso")
-
-    if not humanoid or not root then
-        return false
-    end
-
-    record.Character = character
-    record.Humanoid = humanoid
-    record.Root = root
-
-    local highlight = create("Highlight", {
-        Name = "FPSDebugChams_" .. tostring(target.UserId),
-        Adornee = character,
-        DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
-        FillColor = CONFIG.EnemyColor,
-        OutlineColor = Color3.fromRGB(255, 255, 255),
-        FillTransparency = CONFIG.ChamsFillTransparency,
-        OutlineTransparency = CONFIG.ChamsOutlineTransparency,
-        Enabled = false,
-    }, workspace)
-
-    record.Highlight = highlight
-    makeBillboard(target, character, record)
+    }, track)
+    round(record.HealthFill, 4)
 
     return true
 end
 
-local function updateVisuals(target, record, localRoot)
-    if not State.ESP then
-        if record.Highlight then record.Highlight.Enabled = false end
-        if record.Billboard then record.Billboard.Enabled = false end
+local function updateVisuals(player, record, localRoot)
+    if not Settings.Enabled then
+        if record.Highlight then
+            record.Highlight.Enabled = false
+        end
+        if record.Billboard then
+            record.Billboard.Enabled = false
+        end
         return false
     end
 
-    local character = target.Character
+    local character = player.Character
     if not character or not character:IsDescendantOf(workspace) then
         destroyVisuals(record)
         return false
@@ -740,7 +545,10 @@ local function updateVisuals(target, record, localRoot)
 
     if record.Character ~= character or not record.Highlight or not record.Billboard then
         destroyVisuals(record)
-        if not createVisuals(target, character, record) then
+
+        local ok, reason = createVisuals(player, character, record)
+        if not ok then
+            record.LastError = reason
             return false
         end
     end
@@ -749,8 +557,8 @@ local function updateVisuals(target, record, localRoot)
     local humanoid = record.Humanoid
 
     if not root or not root.Parent or not humanoid or humanoid.Health <= 0 then
-        if record.Highlight then record.Highlight.Enabled = false end
-        if record.Billboard then record.Billboard.Enabled = false end
+        record.Highlight.Enabled = false
+        record.Billboard.Enabled = false
         return false
     end
 
@@ -761,83 +569,92 @@ local function updateVisuals(target, record, localRoot)
     end
 
     local distance = (root.Position - localRoot.Position).Magnitude
-    local inRange = distance <= CONFIG.MaxDistance
+    local inRange = distance <= Settings.MaxDistance
 
-    local relation, teamColor, isAlly = getRelation(target)
-    local allowedByTeam = not State.OnlyEnemies or not isAlly
-    local shouldDisplay = inRange and allowedByTeam
+    local relation, color, isAlly = getTeamColor(player)
+    local teamAllowed = not Settings.TeamFilter or not isAlly
+    local visible = inRange and teamAllowed
 
-    record.Highlight.Enabled = shouldDisplay and State.Chams
-    record.Highlight.FillColor = (State.TeamColors and teamColor) or CONFIG.EnemyColor
+    record.Highlight.Enabled = visible and Settings.Chams
+    record.Highlight.FillColor = (Settings.TeamColors and color) or Settings.EnemyColor
+    record.Billboard.Enabled = visible
 
-    record.Billboard.Enabled = shouldDisplay
-
-    if not shouldDisplay then
+    if not visible then
         return false
     end
 
-    local displayName = target.DisplayName
-    record.NameLabel.Visible = State.Names
-    record.NameLabel.Text = string.format("[%s] %s", relation, displayName)
-    record.NameLabel.TextColor3 = (State.TeamColors and teamColor) or CONFIG.EnemyColor
+    record.NameLabel.Visible = Settings.Names
+    record.NameLabel.Text = string.format("[%s] %s", relation, player.DisplayName)
+    record.NameLabel.TextColor3 = color
 
     local maxHealth = math.max(humanoid.MaxHealth, 1)
     local health = math.clamp(humanoid.Health, 0, maxHealth)
     local ratio = health / maxHealth
 
-    record.HealthLabel.Visible = State.Health
+    record.HealthLabel.Visible = Settings.Health
     record.HealthLabel.Text = string.format(
         "HP: %d / %d",
         math.floor(health + 0.5),
         math.floor(maxHealth + 0.5)
     )
 
-    record.HealthFill.Visible = State.Health
+    record.HealthFill.Visible = Settings.Health
     record.HealthFill.Size = UDim2.new(ratio, 0, 1, 0)
 
     if ratio > 0.6 then
-        record.HealthFill.BackgroundColor3 = Color3.fromRGB(68, 210, 105)
+        record.HealthFill.BackgroundColor3 = Color3.fromRGB(65, 210, 105)
     elseif ratio > 0.3 then
-        record.HealthFill.BackgroundColor3 = Color3.fromRGB(242, 184, 67)
+        record.HealthFill.BackgroundColor3 = Color3.fromRGB(240, 185, 65)
     else
-        record.HealthFill.BackgroundColor3 = Color3.fromRGB(236, 75, 75)
+        record.HealthFill.BackgroundColor3 = Color3.fromRGB(235, 70, 70)
     end
 
-    record.WeaponLabel.Visible = State.Weapons
-    record.WeaponLabel.Text = "Weapon: " .. getEquippedWeapon(target, character)
+    record.WeaponLabel.Visible = Settings.Weapons
+    record.WeaponLabel.Text = "Weapon: " .. getWeapon(player, character)
 
-    record.DistanceLabel.Visible = State.Distance
-    record.DistanceLabel.Text = string.format("Distance: %d studs", math.floor(distance + 0.5))
+    record.DistanceLabel.Visible = Settings.Names
+    record.DistanceLabel.Text = string.format(
+        "Distance: %d studs",
+        math.floor(distance + 0.5)
+    )
 
     return true
 end
 
 --==================================================
--- PLAYER TRACKING
+-- PLAYER LIFECYCLE
 --==================================================
 
-local function addPlayer(target)
-    if target == LocalPlayer or Records[target] then
+local function addPlayer(player)
+    if player == LocalPlayer or Records[player] then
         return
     end
 
-    Records[target] = {
-        Character = nil,
-        Highlight = nil,
-        Billboard = nil,
+    Records[player] = {
         Connections = {},
+        Character = nil,
     }
+
+    local record = Records[player]
+
+    table.insert(record.Connections, player.CharacterAdded:Connect(function()
+        -- Main loop attaches visuals once the character has replicated.
+    end))
+
+    table.insert(record.Connections, player.CharacterRemoving:Connect(function()
+        destroyVisuals(record)
+    end))
 end
 
-local function removePlayer(target)
-    local record = Records[target]
+local function removePlayer(player)
+    local record = Records[player]
     if not record then
         return
     end
 
     disconnectAll(record.Connections)
     destroyVisuals(record)
-    Records[target] = nil
+    Records[player] = nil
 end
 
 for _, player in ipairs(Players:GetPlayers()) do
@@ -848,70 +665,103 @@ Players.PlayerAdded:Connect(addPlayer)
 Players.PlayerRemoving:Connect(removePlayer)
 
 --==================================================
--- MAIN UPDATE LOOP
+-- MAIN UPDATE LOOP WITH ERROR GUARDS
 --==================================================
 
 task.spawn(function()
-    while Gui.Parent do
-        local localCharacter = LocalPlayer.Character
-        local localRoot = localCharacter
-            and (localCharacter:FindFirstChild("HumanoidRootPart")
-                or localCharacter.PrimaryPart)
+    while Running and Gui.Parent do
+        local success, errorMessage = pcall(function()
+            local localRoot = getRoot(LocalPlayer.Character)
 
-        local totalPlayers = 0
-        local inRangeCount = 0
-        local displayedCount = 0
+            local total = 0
+            local charactersReady = 0
+            local shown = 0
+            local lastError = nil
 
-        for _, target in ipairs(Players:GetPlayers()) do
-            if target ~= LocalPlayer then
-                totalPlayers += 1
-                local record = Records[target]
+            for _, player in ipairs(Players:GetPlayers()) do
+                if player ~= LocalPlayer then
+                    total += 1
 
-                if not record then
-                    addPlayer(target)
-                    record = Records[target]
-                end
+                    local record = Records[player]
+                    if not record then
+                        addPlayer(player)
+                        record = Records[player]
+                    end
 
-                if State.ESP then
-                    local character = target.Character
-                    local root = character and (
-                        character:FindFirstChild("HumanoidRootPart")
-                        or character.PrimaryPart
-                    )
+                    local character = player.Character
+                    if character and character:IsDescendantOf(workspace) then
+                        local humanoid = character:FindFirstChildOfClass("Humanoid")
+                        local root = getRoot(character)
 
-                    if root and localRoot then
-                        local distance = (root.Position - localRoot.Position).Magnitude
-                        if distance <= CONFIG.MaxDistance then
-                            inRangeCount += 1
+                        if humanoid and root then
+                            charactersReady += 1
                         end
                     end
 
-                    if updateVisuals(target, record, localRoot) then
-                        displayedCount += 1
+                    local playerOk, isShown = pcall(
+                        updateVisuals,
+                        player,
+                        record,
+                        localRoot
+                    )
+
+                    if playerOk and isShown then
+                        shown += 1
+                    elseif not playerOk then
+                        lastError = tostring(isShown)
+                        warn("[FPS Debug ESP] " .. player.Name .. ": " .. lastError)
+                    elseif record.LastError then
+                        lastError = record.LastError
                     end
-                else
-                    updateVisuals(target, record, localRoot)
                 end
             end
+
+            if not Settings.Enabled then
+                status.Text = string.format(
+                    "OFF  |  Players in server: %d",
+                    total
+                )
+                status.TextColor3 = Color3.fromRGB(153, 167, 188)
+            elseif total == 0 then
+                status.Text = "No other players in this server."
+                status.TextColor3 = Color3.fromRGB(245, 175, 85)
+            elseif charactersReady == 0 then
+                status.Text = string.format(
+                    "Players: %d  |  No character models on client",
+                    total
+                )
+                status.TextColor3 = Color3.fromRGB(245, 125, 100)
+            elseif lastError then
+                status.Text = string.format(
+                    "Ready: %d/%d  |  Error: %s",
+                    charactersReady,
+                    total,
+                    string.sub(lastError, 1, 36)
+                )
+                status.TextColor3 = Color3.fromRGB(245, 175, 85)
+            else
+                status.Text = string.format(
+                    "Players: %d  |  Characters: %d  |  Shown: %d",
+                    total,
+                    charactersReady,
+                    shown
+                )
+                status.TextColor3 = Color3.fromRGB(135, 205, 155)
+            end
+        end)
+
+        if not success then
+            status.Text = "ESP ERROR: " .. string.sub(tostring(errorMessage), 1, 42)
+            status.TextColor3 = Color3.fromRGB(255, 100, 100)
+            warn("[FPS Debug ESP] Update loop error: " .. tostring(errorMessage))
         end
 
-        if State.ESP then
-            statusLabel.Text = string.format(
-                "Players: %d   |   In range: %d   |   Displayed: %d",
-                totalPlayers,
-                inRangeCount,
-                displayedCount
-            )
-        else
-            statusLabel.Text = string.format("ESP OFF   |   Players in server: %d", totalPlayers)
-        end
-
-        task.wait(CONFIG.UpdateInterval)
+        task.wait(Settings.UpdateRate)
     end
 end)
 
 --==================================================
--- INPUT / STARTUP
+-- KEYBOARD / STARTUP
 --==================================================
 
 UserInputService.InputBegan:Connect(function(input, processed)
@@ -920,7 +770,6 @@ UserInputService.InputBegan:Connect(function(input, processed)
     end
 end)
 
-showPage("Render")
-updateDistanceValue()
+showPage = nil -- no tabs in this compact version
 
-print("[FPS Debug ESP] Loaded. Press Right Ctrl to show/hide.")
+print("[FPS Debug ESP] Loaded. Use the ESP MASTER switch. RightControl hides/shows the panel.")
