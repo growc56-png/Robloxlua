@@ -33,6 +33,7 @@ local weaponsEnabled = true
 local teamColorsEnabled = true
 local flyEnabled = false
 local records = {}
+local worldModelRecords = {}
 local flyConnection
 
 local WEAPON_FIELDS = {
@@ -443,6 +444,212 @@ local function disconnectList(list)
     table.clear(list)
 end
 
+
+--// FALLBACK FOR CUSTOM MATCH RIGS IN WORKSPACE
+-- Covers FPS systems where the visible match rig is not Player.Character.
+-- Humanoid NPCs/dummies may also be detected by this fallback.
+
+local function findModelOwner(model)
+    local directOwner = Players:GetPlayerFromCharacter(model)
+    if directOwner then return directOwner end
+
+    for _, key in ipairs({"UserId", "PlayerUserId", "OwnerUserId", "OwnerId"}) do
+        local id = model:GetAttribute(key)
+        if typeof(id) == "number" then
+            local ok, owner = pcall(function()
+                return Players:GetPlayerByUserId(math.floor(id))
+            end)
+            if ok and owner then return owner end
+        end
+    end
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player.Name == model.Name or player.DisplayName == model.Name then
+            return player
+        end
+    end
+
+    for _, key in ipairs({"PlayerName", "OwnerName", "Username"}) do
+        local name = model:GetAttribute(key)
+        if typeof(name) == "string" then
+            local owner = Players:FindFirstChild(name)
+            if owner then return owner end
+        end
+    end
+
+    return nil
+end
+
+local function getRigRoot(model)
+    return model:FindFirstChild("HumanoidRootPart", true)
+        or model.PrimaryPart
+        or model:FindFirstChild("UpperTorso", true)
+        or model:FindFirstChild("Torso", true)
+        or model:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function getRigWeapon(model, owner)
+    local tool = model:FindFirstChildWhichIsA("Tool", true)
+    if tool then return tool.Name end
+
+    for _, container in ipairs({model, owner}) do
+        if container then
+            for _, key in ipairs(WEAPON_FIELDS) do
+                local value = container:GetAttribute(key)
+                if typeof(value) == "string" and value ~= "" then
+                    return value
+                end
+            end
+        end
+    end
+
+    return "Not detected"
+end
+
+local function updateWorldRig(model, record)
+    if not model.Parent or not record.humanoid then return end
+
+    local owner = findModelOwner(model)
+    local relation = "MODEL"
+    local color = DEFAULT_ESP_COLOR
+    if owner then
+        relation, color = getTeamStyle(owner)
+    end
+
+    local displayName = model:GetAttribute("PlayerName")
+    if typeof(displayName) ~= "string" or displayName == "" then
+        displayName = owner and owner.DisplayName or model.Name
+    end
+
+    local hp = math.max(0, record.humanoid.Health)
+    local maxHp = math.max(1, record.humanoid.MaxHealth)
+
+    record.highlight.FillColor = color
+    record.infoLabel.Visible = namesEnabled or healthEnabled or weaponsEnabled
+
+    local lines = {}
+    if namesEnabled then
+        table.insert(lines, relation .. " | " .. displayName)
+    end
+    if healthEnabled then
+        table.insert(lines, string.format("HP: %d / %d",
+            math.floor(hp + 0.5), math.floor(maxHp + 0.5)))
+    end
+    if weaponsEnabled then
+        table.insert(lines, "Weapon: " .. getRigWeapon(model, owner))
+    end
+
+    record.infoLabel.Text = table.concat(lines, "\n")
+    record.infoLabel.TextColor3 = Color3.fromRGB(245, 247, 252)
+end
+
+local function removeWorldRig(model)
+    local record = worldModelRecords[model]
+    if not record then return end
+
+    disconnectList(record.connections)
+    if record.highlight then record.highlight:Destroy() end
+    if record.billboard then record.billboard:Destroy() end
+    worldModelRecords[model] = nil
+end
+
+local function attachWorldRig(model)
+    if not espEnabled or not model:IsA("Model") or worldModelRecords[model] then return end
+    if model == localPlayer.Character or not model:IsDescendantOf(workspace) then return end
+
+    local humanoid = model:FindFirstChildWhichIsA("Humanoid", true)
+    local root = getRigRoot(model)
+    if not humanoid or not root then return end
+
+    local owner = findModelOwner(model)
+    -- Standard player characters already have the normal Player watcher.
+    if owner and owner.Character == model then return end
+
+    local record = {connections = {}, humanoid = humanoid}
+    worldModelRecords[model] = record
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "QA_CustomRig_ESP"
+    highlight.Adornee = model
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.FillTransparency = 0.82
+    highlight.OutlineTransparency = 0
+    highlight.Parent = workspace
+    record.highlight = highlight
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "QA_CustomRig_Info"
+    billboard.Adornee = model:FindFirstChild("Head", true) or root
+    billboard.Size = UDim2.fromOffset(205, 62)
+    billboard.StudsOffset = Vector3.new(0, 2.8, 0)
+    billboard.AlwaysOnTop = true
+    billboard.LightInfluence = 0
+    billboard.Parent = playerGui
+    record.billboard = billboard
+
+    local label = Instance.new("TextLabel")
+    label.Name = "Info"
+    label.Size = UDim2.fromScale(1, 1)
+    label.BackgroundColor3 = Color3.fromRGB(16, 19, 26)
+    label.BackgroundTransparency = 0.12
+    label.BorderSizePixel = 0
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 11
+    label.TextWrapped = true
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.TextYAlignment = Enum.TextYAlignment.Center
+    label.Parent = billboard
+    record.infoLabel = label
+
+    local padding = Instance.new("UIPadding")
+    padding.PaddingLeft = UDim.new(0, 8)
+    padding.PaddingRight = UDim.new(0, 8)
+    padding.Parent = label
+
+    local function refresh()
+        if worldModelRecords[model] then
+            updateWorldRig(model, record)
+        end
+    end
+
+    table.insert(record.connections, humanoid.HealthChanged:Connect(refresh))
+    table.insert(record.connections,
+        humanoid:GetPropertyChangedSignal("MaxHealth"):Connect(refresh))
+    table.insert(record.connections, model.ChildAdded:Connect(refresh))
+    table.insert(record.connections, model.ChildRemoved:Connect(refresh))
+    updateWorldRig(model, record)
+
+    print("[QA ESP] Custom Workspace rig attached: " .. model:GetFullName())
+end
+
+local function scanWorkspaceRigs()
+    if not espEnabled then return end
+    for _, item in ipairs(workspace:GetDescendants()) do
+        if item:IsA("Model") then
+            attachWorldRig(item)
+        end
+    end
+end
+
+workspace.DescendantAdded:Connect(function(item)
+    if not espEnabled then return end
+    task.defer(function()
+        local current = item
+        while current and current ~= workspace do
+            if current:IsA("Model") then
+                attachWorldRig(current)
+            end
+            current = current.Parent
+        end
+    end)
+end)
+
+workspace.DescendantRemoving:Connect(function(item)
+    if item:IsA("Model") then
+        removeWorldRig(item)
+    end
+end)
+
 local function clearCharacterVisuals(record)
     disconnectList(record.characterConnections)
 
@@ -685,7 +892,16 @@ local function setESP(enabled)
         for _, target in ipairs(Players:GetPlayers()) do
             watchPlayer(target)
         end
+        scanWorkspaceRigs()
     else
+        local models = {}
+        for model in pairs(worldModelRecords) do
+            table.insert(models, model)
+        end
+        for _, model in ipairs(models) do
+            removeWorldRig(model)
+        end
+
         local targets = {}
         for target in pairs(records) do
             table.insert(targets, target)
@@ -699,6 +915,9 @@ end
 local function refreshAllPlayerInfo()
     for target, record in pairs(records) do
         updatePlayerInfo(target, record)
+    end
+    for model, record in pairs(worldModelRecords) do
+        updateWorldRig(model, record)
     end
 end
 
@@ -841,6 +1060,10 @@ end)
 -- Update the diagnostics even while ESP is disabled.
 task.spawn(function()
     while gui.Parent do
+        if espEnabled then
+            scanWorkspaceRigs()
+        end
+
         local totalPlayers = 0
         local loadedCharacters = 0
         local activeHighlights = 0
@@ -876,7 +1099,17 @@ task.spawn(function()
             message ..= "\nTurn on Player ESP to test the overlay."
         end
 
-        renderStatus.Text = message
+        local customRigCount = 0
+        for model in pairs(worldModelRecords) do
+            if model.Parent then
+                customRigCount += 1
+                activeHighlights += 1
+            else
+                removeWorldRig(model)
+            end
+        end
+
+        renderStatus.Text = message .. string.format(" | Workspace rigs: %d", customRigCount)
 
         if espEnabled then
             for _, target in ipairs(Players:GetPlayers()) do
@@ -891,9 +1124,13 @@ task.spawn(function()
                     end
                 end
             end
+
+            for model, record in pairs(worldModelRecords) do
+                updateWorldRig(model, record)
+            end
         end
 
-        task.wait(0.5)
+        task.wait(1.0)
     end
 end)
 
