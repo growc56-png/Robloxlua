@@ -302,8 +302,8 @@ local function makeToggle(parent, y, labelText, description, initialValue, callb
 end
 
 local renderStatus = Instance.new("TextLabel")
-renderStatus.Position = UDim2.fromOffset(22, 344 - 66)
-renderStatus.Size = UDim2.new(1, -44, 0, 48)
+renderStatus.Position = UDim2.fromOffset(22, 300)
+renderStatus.Size = UDim2.new(1, -44, 0, 34)
 renderStatus.BackgroundColor3 = Color3.fromRGB(27, 32, 43)
 renderStatus.BorderSizePixel = 0
 renderStatus.Text = "Players: checking..."
@@ -778,20 +778,19 @@ local function setFly(enabled)
         stopFly()
     end
 
-    refreshButtons()
 end
 
 --// TOGGLE CALLBACKS
-makeToggle(renderPage, 83, "Player ESP", "Highlight all replicated players through walls", false, setESP)
-makeToggle(renderPage, 144, "Names", "Display player names above characters", true, function(value)
+makeToggle(renderPage, 78, "Player ESP", "Highlight all replicated players through walls", false, setESP)
+makeToggle(renderPage, 132, "Names", "Display player names above characters", true, function(value)
     namesEnabled = value
     refreshAllPlayerInfo()
 end)
-makeToggle(renderPage, 205, "Health", "Display current HP and health bar", true, function(value)
+makeToggle(renderPage, 186, "Health", "Display current HP and health bar", true, function(value)
     healthEnabled = value
     refreshAllPlayerInfo()
 end)
-makeToggle(renderPage, 266, "Weapons", "Display equipped Tool / replicated weapon name", true, function(value)
+makeToggle(renderPage, 240, "Weapons", "Display equipped Tool / replicated weapon name", true, function(value)
     weaponsEnabled = value
     refreshAllPlayerInfo()
 end)
@@ -910,6 +909,5 @@ localPlayer.CharacterAdded:Connect(function()
     end
 end)
 
-refreshButtons()
 showPage("Render")
 print("[QA PANEL] Loaded. Right Ctrl opens/closes the panel.")
